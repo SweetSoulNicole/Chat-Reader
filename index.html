@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat Reader</title>
+<style>
+:root{color-scheme:light dark}
+body{font:1.15rem/1.5 system-ui;max-width:34rem;margin:0 auto;padding:1.25rem}
+input,button{font:inherit;box-sizing:border-box;width:100%;padding:.85rem;margin:.25rem 0 .75rem;border-radius:.6rem;border:2px solid #0b6e5f}
+button{background:#0b6e5f;color:#fff;font-weight:700}
+ul{list-style:none;padding:0}
+</style>
+</head>
+<body>
+<h1>Chat Reader</h1>
+<label>TikTok username that is live<input id="user" autocapitalize="none" autocorrect="off"></label>
+<label>Your EulerStream key<input id="key" type="password" autocomplete="off"></label>
+<button id="connect">Connect</button>
+<button id="tts">Turn reading on</button>
+<p id="note" role="status">Not connected.</p>
+<ul id="chat"></ul>
+<script>
+const $=id=>document.getElementById(id),say=t=>$('note').textContent=t;
+let ws,on=false,busy=false,run=0,current,queue=[];
+try{$('user').value=localStorage.getItem('user')||'';$('key').value=localStorage.getItem('key')||''}catch{}
+
+function readNext(){
+  if(!on||busy||!queue.length)return;
+  busy=true;const mine=run;
+  current=new SpeechSynthesisUtterance(queue.shift());
+  current.onend=current.onerror=()=>{if(mine!==run)return;busy=false;readNext()};
+  speechSynthesis.speak(current);
+}
+$('tts').onclick=()=>{
+  on=!on;run++;busy=false;queue=[];speechSynthesis.cancel();
+  $('tts').textContent=on?'Turn reading off':'Turn reading on';
+  if(on){queue.push('Reading is on');readNext()}
+};
+
+const reasons={4005:'The live ended.',4401:'The key was not accepted. Check it.',4404:'That account is not live right now.',4429:'Too many connections. Wait, then try again.'};
+function disconnect(){if(ws){ws.onclose=null;ws.close();ws=null}$('connect').textContent='Connect'}
+$('connect').onclick=()=>{
+  if(ws){disconnect();return say('Disconnected.')}
+  const user=$('user').value.trim().replace(/^@/,''),key=$('key').value.trim();
+  if(!user||!key)return say('Enter a username and your key.');
+  try{localStorage.setItem('user',user);localStorage.setItem('key',key)}catch{}
+  say('Connecting…');$('connect').textContent='Disconnect';
+  ws=new WebSocket('wss://ws.eulerstream.com?uniqueId='+encodeURIComponent(user)+'&apiKey='+encodeURIComponent(key));
+  ws.onopen=()=>say('Connected. Waiting for comments.');
+  ws.onclose=e=>{ws=null;$('connect').textContent='Connect';say(reasons[e.code]||'Connection closed (code '+e.code+').')};
+  ws.onmessage=e=>{
+    let data;try{data=JSON.parse(e.data)}catch{return}
+    for(const m of data.messages||[]){
+      if(m.type!=='WebcastChatMessage')continue;
+      const d=m.data||{},text=d.comment||d.content;
+      if(!text)continue;
+      const line=(d.user?.nickname||d.user?.nickName||d.user?.uniqueId||'Someone')+' says, '+text;
+      const li=document.createElement('li');li.textContent=line;$('chat').prepend(li);
+      while($('chat').children.length>50)$('chat').lastChild.remove();
+      if(on){queue.push(line);queue=queue.slice(-3);readNext()}
+    }
+  };
+};
+</script>
+</body>
+</html>
